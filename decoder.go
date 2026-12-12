@@ -1239,6 +1239,10 @@ func (d *Decoder) decodeToFloat32(
 		return 0, 0, false, errInvalidChannelCount
 	}
 
+	if handled, samples, concealErr := d.decodeConcealedFrames(in, out); handled {
+		return samples, d.lastPacketBandwidth, d.lastPacketIsStereo, concealErr
+	}
+
 	bandwidth, decodedSampleRate, isStereo, sampleCount, decodedChannelCount, err := d.decode(in, d.silkBuffer)
 	if err != nil {
 		return 0, 0, false, err
@@ -1268,6 +1272,11 @@ func (d *Decoder) decodePLCToFloat32(out []float32) error {
 		return err
 	}
 
+	return d.concealToFloat32(out)
+}
+
+// concealToFloat32 conceals len(out) samples without checking the duration.
+func (d *Decoder) concealToFloat32(out []float32) error {
 	if d.previousMode == 0 {
 		clear(out)
 

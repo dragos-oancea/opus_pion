@@ -63,6 +63,36 @@ The dedicated quality workflow runs both strict corpora without race
 instrumentation on Ubuntu and native macOS/ARM64; the supplemental regression
 test also remains in the ordinary race suite.
 
+## DTX corpus
+
+`TestDecodeDTXReference` checks streams with DTX against libopus.
+`dtx-corpus.c` encodes speech, 30 frames of silence and speech again with
+DTX on, so the encoder sends TOC-only packets during the silence (with
+periodic comfort-noise updates for 40 and 60 ms SILK). Profiles: SILK NB at
+20 ms, SILK WB at 10, 20, 40 and 60 ms, Hybrid FB at 20 ms and CELT FB at 20
+and 10 ms. Each stream is decoded without losses; with three losses (two
+inside the silence, and the first packet after it); and with two pairs of
+packets joined into two-frame packets by the libopus repacketizer (the last
+regular packet with the first TOC-only one, and the last TOC-only packet with
+the first speech packet). Mono and stereo encodes go into mono and stereo
+decoders at all five API rates: 480 streams of 50 steps.
+Every step must match its final range and an FNV-1a 64 hash of its int16 PCM.
+
+Skipped: 10 ms SILK with losses (20 streams), because `DecodePLC` does not
+accept 10 ms SILK yet; and Hybrid or CELT stereo streams decoded to mono at 24
+or 48 kHz (18 streams), which diverge from libopus on a regular packet before
+any DTX packet.
+
+Regenerate from the same clean reference checkout and configuration:
+
+```sh
+cc -O2 -ffp-contract=off -Iinclude /path/to/dtx-corpus.c .libs/libopus.a -lm -o /tmp/dtx-corpus
+/tmp/dtx-corpus | gzip -n > /path/to/dtx-corpus.json.gz
+```
+
+Compressed fixture SHA-256:
+`085fe7bdd5388e19942a48a6fee989313d9acef7f1b38d58cfbb0fbddaaf711a`.
+
 ## Review boundaries
 
 The ordinary decoder is reviewed in #247; PLC numerical/state corrections and

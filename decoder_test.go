@@ -181,8 +181,10 @@ func TestDecodeToFloat32(t *testing.T) {
 		out[:319],
 	)
 	assert.ErrorIs(t, err, errOutBufferTooSmall)
-	assert.Equal(t, BandwidthSuperwideband, decoder.lastPacketBandwidth)
-	assert.True(t, decoder.lastPacketIsStereo)
+	// TOC-only packets are concealed; like libopus, a buffer that is too small
+	// leaves the decoder state as it was.
+	assert.Zero(t, decoder.lastPacketBandwidth)
+	assert.False(t, decoder.lastPacketIsStereo)
 }
 
 func TestFinishDecodeToFloat32ClearsSilkRedundancyOnError(t *testing.T) {
