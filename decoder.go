@@ -1279,12 +1279,8 @@ func (d *Decoder) decodePLCToFloat32(out []float32) error {
 		mode = configurationModeCELTOnly
 	}
 	remaining := len(out) / d.channels
-	frameSamples := min(d.lastPacketFrameSamples, d.sampleRate/50)
-	if frameSamples == 0 {
-		frameSamples = remaining
-	}
 	for offset := 0; remaining > 0; {
-		samplesPerChannel := min(remaining, frameSamples)
+		samplesPerChannel := d.plcChunkSamples(remaining, mode)
 		frameOut := out[offset*d.channels : (offset+samplesPerChannel)*d.channels]
 		var err error
 		switch mode {
@@ -1316,27 +1312,36 @@ func (d *Decoder) validatePLCOutput(sampleCount int) error {
 		return errInvalidChannelCount
 	}
 
-	twentyMilliseconds := d.sampleRate / 50 * d.channels
-	// Redundancy ends in CELT state even when the main packet was SILK or
-	// Hybrid, matching the mode selected by decodePLCToFloat32.
-	mode := d.previousMode
-	if mode != 0 && d.previousRedundancy {
-		mode = configurationModeCELTOnly
+	// opus_decode_native accepts any positive multiple of 2.5 ms.
+	samplesPerChannel := sampleCount / d.channels
+	if sampleCount <= 0 || sampleCount%d.channels != 0 || samplesPerChannel%(d.sampleRate/400) != 0 {
+		return errInvalidPLCFrameSize
 	}
-	switch sampleCount {
-	case twentyMilliseconds:
-		return nil
-	case twentyMilliseconds / 8, twentyMilliseconds / 4, twentyMilliseconds / 2:
-		if mode == configurationModeCELTOnly {
-			return nil
-		}
-	case 2 * twentyMilliseconds, 3 * twentyMilliseconds:
-		if mode == configurationModeSilkOnly {
-			return nil
+
+	return nil
+}
+
+// plcChunkSamples returns how much of the remaining concealment the next
+// step produces, following opus_decode_frame(): at most the last packet's
+// frame size and 20 ms, and below 20 ms only 10 ms, or 5 ms outside SILK, so
+// 12.5 or 30 ms requests are split into supported sizes.
+func (d *Decoder) plcChunkSamples(remaining int, mode configurationMode) int {
+	twenty := d.sampleRate / 50
+	ten, five := twenty/2, twenty/4
+	samples := min(remaining, twenty)
+	if d.lastPacketFrameSamples > 0 {
+		samples = min(samples, d.lastPacketFrameSamples)
+	}
+	if samples < twenty {
+		switch {
+		case samples > ten:
+			samples = ten
+		case mode != configurationModeSilkOnly && samples > five && samples < ten:
+			samples = five
 		}
 	}
 
-	return errInvalidPLCFrameSize
+	return samples
 }
 
 func (d *Decoder) decodeCeltPLCFrame(out []float32, samplesPerChannel int, hybrid bool) error {
@@ -1373,6 +1378,9 @@ func (d *Decoder) decodeSilkPLCFrame(
 	bandwidth Bandwidth,
 	hybrid bool,
 ) error {
+	// SILK conceals at least 10 ms; libopus keeps only the start of it.
+	outputSamplesPerChannel := samplesPerChannel
+	samplesPerChannel = max(samplesPerChannel, d.sampleRate/100)
 	durationNanoseconds := int(int64(samplesPerChannel) * 1000000000 / int64(d.sampleRate))
 	internalChannelCount := silkOutputChannelCount(d.lastPacketIsStereo, d.channels)
 	internalSamplesPerChannel := int(int64(bandwidth.SampleRate()) * int64(durationNanoseconds) / 1000000000)
@@ -1402,9 +1410,9 @@ func (d *Decoder) decodeSilkPLCFrame(
 	}
 
 	if hybrid {
-		d.addHybridSilk(out, resampled, internalChannelCount, d.channels, samplesPerChannel)
+		d.addHybridSilk(out, resampled, internalChannelCount, d.channels, outputSamplesPerChannel)
 	} else {
-		copyChannels(out, resampled, internalChannelCount, d.channels, samplesPerChannel)
+		copyChannels(out, resampled, internalChannelCount, d.channels, outputSamplesPerChannel)
 	}
 
 	return nil
@@ -1695,14 +1703,12 @@ func (d *Decoder) DecodeToInt16(in []byte, out []int16) (int, error) {
 	return sampleCount, nil
 }
 
-// DecodePLC recovers one missing packet into signed 16-bit PCM. SILK-only
-// packets may be concealed atomically for 20, 40, or 60 ms according to the
-// output length. CELT concealment supports 2.5, 5, 10, or 20 ms, including
-// after a packet ending in CELT redundancy. Hybrid otherwise supports 20 ms.
-// The output length counts interleaved samples at the configured output rate
-// and channel count and must match the missing audio duration. Before the
-// first packet, only 20 ms is accepted and produces silence. Unsupported
-// lengths leave the output and decoder unchanged.
+// DecodePLC conceals missing audio into signed 16-bit PCM. The output length
+// counts interleaved samples at the configured output rate and channel count,
+// gives the missing duration, and must be a positive multiple of 2.5 ms. As
+// in libopus, the gap is concealed in steps of at most 20 ms and of the last
+// packet's frame size. Before the first packet the output is silence.
+// Unsupported lengths leave the output and decoder unchanged.
 func (d *Decoder) DecodePLC(out []int16) error {
 	if err := d.validatePLCOutput(len(out)); err != nil {
 		return err

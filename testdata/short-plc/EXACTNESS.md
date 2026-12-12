@@ -63,6 +63,31 @@ The dedicated quality workflow runs both strict corpora without race
 instrumentation on Ubuntu and native macOS/ARM64; the supplemental regression
 test also remains in the ordinary race suite.
 
+## Concealment duration corpus
+
+`TestDecodePLCDurationReference` checks `DecodePLC` for any multiple of
+2.5 ms against `opus_decode()` with no packet. `plc-duration-corpus.c`
+encodes SILK NB at 20 ms, SILK WB at 10, 20 and 60 ms, Hybrid FB at 10, 20
+and 40 ms (two frames per packet), and CELT FB at 20, 5 and 2.5 ms. Each
+sequence decodes three packets, then conceals three gaps with two recovery
+packets after each. The gap sets are 2.5/7.5/12.5, 5/15/25, 30/45/60 and
+17.5/40/120 ms. Every profile runs mono and stereo encodes into mono and
+stereo decoders at all five API rates: 800 sequences, 9,600 steps. Every
+step must match its final range and an FNV-1a 64 hash of its int16 PCM.
+The 24 sequences decoding a Hybrid stereo stream to mono at 24 or 48 kHz are
+skipped: that output diverges from libopus after any loss, whatever its
+duration, and for 40 ms packets even without one.
+
+Regenerate from the same clean reference checkout and configuration:
+
+```sh
+cc -O2 -ffp-contract=off -Iinclude /path/to/plc-duration-corpus.c .libs/libopus.a -lm -o /tmp/plc-duration-corpus
+/tmp/plc-duration-corpus | gzip -n > /path/to/plc-duration-corpus.json.gz
+```
+
+Compressed fixture SHA-256:
+`e26804f111f4fd2c451add5ceb5867e6c5cfa7669a358de3e16700c37c51ccef`.
+
 ## Review boundaries
 
 The ordinary decoder is reviewed in #247; PLC numerical/state corrections and

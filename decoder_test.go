@@ -265,8 +265,7 @@ func TestDecodePLCFrameSizeValidation(t *testing.T) {
 	err = decoder.DecodePLC(make([]int16, 481))
 	assert.ErrorIs(t, err, errInvalidPLCFrameSize)
 
-	err = decoder.DecodePLC(make([]int16, 960))
-	assert.ErrorIs(t, err, errInvalidPLCFrameSize)
+	assert.NoError(t, decoder.DecodePLC(make([]int16, 960)))
 }
 
 func TestDecodePLCConcealsOneAtomicLongSILKPacket(t *testing.T) {
@@ -304,7 +303,7 @@ func TestDecodePLCConcealsOneAtomicLongSILKPacket(t *testing.T) {
 	}
 }
 
-func TestDecodePLCRejectsLongOutputForNonSILKModes(t *testing.T) {
+func TestDecodePLCAcceptsLongOutputForNonSILKModes(t *testing.T) {
 	for _, test := range []struct {
 		name       string
 		mode       configurationMode
@@ -320,8 +319,7 @@ func TestDecodePLCRejectsLongOutputForNonSILKModes(t *testing.T) {
 			decoder.previousMode = test.mode
 			decoder.previousRedundancy = test.redundancy
 
-			err = decoder.DecodePLC(make([]int16, 960))
-			assert.ErrorIs(t, err, errInvalidPLCFrameSize)
+			assert.NoError(t, decoder.validatePLCOutput(960))
 		})
 	}
 }
@@ -367,7 +365,6 @@ func TestDecodePLCFrameErrors(t *testing.T) {
 
 	assert.Error(t, decoder.decodeCeltPLCFrame(out, decoder.sampleRate/50, false))
 	assert.Error(t, decoder.decodeHybridPLCFrame(out, decoder.sampleRate/50))
-	assert.Error(t, decoder.decodeSilkPLCFrame(out, 0, BandwidthWideband, false))
 	assert.Error(t, decoder.decodeSilkPLCFrame(out, decoder.sampleRate/50, Bandwidth(255), false))
 }
 

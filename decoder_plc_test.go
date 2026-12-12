@@ -126,7 +126,10 @@ func TestDecodePLCShortCELTInvalidLengthPreservesState(t *testing.T) {
 				decoder := primeShortPLC(t, rate, channels, packets[0])
 				control := primeShortPLC(t, rate, channels, packets[0])
 				shortest := rate / 400 * channels
-				for _, count := range []int{0, 1, shortest - 1, shortest + 1, shortest * 3, shortest * 16, shortest * 24} {
+				for _, count := range []int{0, 1, shortest - 1, shortest + 1, -shortest} {
+					if count < 0 {
+						count = shortest*3 + 1
+					}
 					out := make([]int16, count)
 					for i := range out {
 						out[i] = 1234
@@ -148,34 +151,21 @@ func TestDecodePLCShortCELTInvalidLengthPreservesState(t *testing.T) {
 	}
 }
 
+// Like opus_decode_native, every mode accepts any positive multiple of 2.5 ms.
 func TestDecodePLCShortModeContract(t *testing.T) {
-	for _, test := range []struct {
-		mode                    configurationMode
-		redundancy, short, long bool
-	}{
-		{0, false, false, false},
-		{0, true, false, false},
-		{configurationModeSilkOnly, false, false, true},
-		{configurationModeSilkOnly, true, true, false},
-		{configurationModeHybrid, false, false, false},
-		{configurationModeHybrid, true, true, false},
-		{configurationModeCELTOnly, false, true, false},
-		{configurationModeCELTOnly, true, true, false},
-	} {
-		t.Run(fmt.Sprintf("mode%d/redundancy%t", test.mode, test.redundancy), func(t *testing.T) {
-			decoder := NewDecoder()
-			decoder.previousMode, decoder.previousRedundancy = test.mode, test.redundancy
-			for _, samples := range []int{120, 240, 480, 960, 1920, 2880} {
-				wantOK := samples == 960 ||
-					(samples < 960 && test.short) || (samples > 960 && test.long)
-				err := decoder.validatePLCOutput(samples)
-				if wantOK {
-					require.NoError(t, err)
-				} else {
-					require.ErrorIs(t, err, errInvalidPLCFrameSize)
+	for _, mode := range []configurationMode{0, configurationModeSilkOnly, configurationModeHybrid, configurationModeCELTOnly} {
+		for _, redundancy := range []bool{false, true} {
+			t.Run(fmt.Sprintf("mode%d/redundancy%t", mode, redundancy), func(t *testing.T) {
+				decoder := NewDecoder()
+				decoder.previousMode, decoder.previousRedundancy = mode, redundancy
+				for _, samples := range []int{120, 240, 360, 480, 600, 960, 1200, 1920, 2880, 5760} {
+					require.NoError(t, decoder.validatePLCOutput(samples), "samples %d", samples)
 				}
-			}
-		})
+				for _, samples := range []int{0, -120, 1, 119, 121, 961} {
+					require.ErrorIs(t, decoder.validatePLCOutput(samples), errInvalidPLCFrameSize, "samples %d", samples)
+				}
+			})
+		}
 	}
 }
 
@@ -206,17 +196,15 @@ func TestDecodePLCShortUnprimed(t *testing.T) {
 			require.NoError(t, err)
 			control, err := NewDecoderWithOutput(rate, channels)
 			require.NoError(t, err)
-			for _, divisor := range []int{400, 200, 100} {
+			// Before the first packet libopus returns silence for any duration.
+			for _, divisor := range []int{400, 200, 100, 50, 25} {
 				out := make([]int16, rate/divisor*channels)
 				out[0] = 1234
-				require.ErrorIs(t, decoder.DecodePLC(out), errInvalidPLCFrameSize)
-				require.Equal(t, int16(1234), out[0])
-				require.True(t, reflect.DeepEqual(control, decoder))
+				require.NoError(t, decoder.DecodePLC(out))
+				require.Equal(t, make([]int16, len(out)), out)
+				require.Equal(t, control.previousMode, decoder.previousMode)
+				require.Equal(t, control.rangeFinal, decoder.rangeFinal)
 			}
-			out := make([]int16, rate/50*channels)
-			out[0] = 1234
-			require.NoError(t, decoder.DecodePLC(out))
-			require.Equal(t, make([]int16, len(out)), out)
 		}
 	}
 }
